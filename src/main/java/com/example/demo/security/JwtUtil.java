@@ -3,6 +3,7 @@ package com.example.demo.security;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
@@ -11,16 +12,17 @@ import java.util.Date;
 @Component
 public class JwtUtil {
 
-    // Secret key for signing JWT
-    private final SecretKey secretKey =
-            Keys.hmacShaKeyFor(
-                    "mySuperSecretKeyForJwtAuthentication123456".getBytes()
-            );
+    @Value("${jwt.secret}")
+    private String jwtSecretString;
+
+    private SecretKey getSecretKey() {
+        return Keys.hmacShaKeyFor(jwtSecretString.getBytes());
+    }
 
     private Claims extractClaims(String token) {
 
     return Jwts.parser()
-            .verifyWith(secretKey)
+            .verifyWith(getSecretKey())
             .build()
             .parseSignedClaims(token)
             .getPayload();
@@ -36,7 +38,7 @@ public class JwtUtil {
                 .expiration(
                         new Date(System.currentTimeMillis() + 1000 * 60 * 60)
                 ) // 1 hour
-                .signWith(secretKey)
+                .signWith(getSecretKey())
                 .compact();
     }
 
@@ -59,7 +61,7 @@ public class JwtUtil {
 
         try {
             Jwts.parser()
-                    .verifyWith(secretKey)
+                    .verifyWith(getSecretKey())
                     .build()
                     .parseSignedClaims(token);
 
