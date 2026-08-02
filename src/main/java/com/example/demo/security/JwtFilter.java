@@ -6,9 +6,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -24,14 +26,15 @@ public class JwtFilter extends OncePerRequestFilter {
 
     // Skip JWT filter for public APIs
     @Override
-    protected boolean shouldNotFilter(
-            HttpServletRequest request
-    ) {
+    protected boolean shouldNotFilter(HttpServletRequest request) {
 
         String path = request.getServletPath();
 
         return path.equals("/auth/login")
-                || path.equals("/auth/register");
+                || path.equals("/auth/register")
+                || path.equals("/auth/refresh-token")
+                || path.equals("/auth/test")
+                || path.equals("/error");
     }
 
     @Override
@@ -41,49 +44,36 @@ public class JwtFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
 
-        // Get Authorization Header
-        String authHeader =
-                request.getHeader("Authorization");
+        String authHeader = request.getHeader("Authorization");
 
-        // Check if token exists
-        if (authHeader != null
-                && authHeader.startsWith("Bearer ")) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
 
-            // Remove "Bearer "
-            String token =
-                    authHeader.substring(7);
+            String token = authHeader.substring(7);
 
-            // Validate Token
-            if (jwtUtil.validateToken(token)) {
+            // Must be a valid ACCESS token specifically — a refresh token
+            // presented here will correctly fail this check.
+            if (jwtUtil.validateAccessToken(token)) {
 
-                // Extract Email
-                String email =
-                        jwtUtil.extractEmail(token);
+                String email = jwtUtil.extractEmail(token);
+                List<String> roles = jwtUtil.extractRoles(token);
 
-                // Extract Role
-                String role =
-                        jwtUtil.extractRole(token);
+                List<GrantedAuthority> authorities = roles.stream()
+                        .map(SimpleGrantedAuthority::new)
+                        .collect(Collectors.toList());
 
-                      
-
-                // Create Authentication Object
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
                                 email,
                                 null,
-                                List.of(
-                                        new SimpleGrantedAuthority(role)
-                                )
+                                authorities
                         );
 
-                // Set authentication in Security Context
                 SecurityContextHolder
                         .getContext()
                         .setAuthentication(authentication);
             }
         }
 
-        // Continue Request
         filterChain.doFilter(request, response);
     }
 }

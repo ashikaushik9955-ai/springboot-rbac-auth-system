@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
 import java.util.Date;
+import java.util.List;
 
 @Component
 public class JwtUtil {
@@ -15,60 +16,75 @@ public class JwtUtil {
     @Value("${jwt.secret}")
     private String jwtSecretString;
 
+    private static final long ACCESS_TOKEN_EXPIRY = 1000 * 60 * 15;        // 15 minutes
+    private static final long REFRESH_TOKEN_EXPIRY = 1000L * 60 * 60 * 24 * 7; // 7 days
+
     private SecretKey getSecretKey() {
         return Keys.hmacShaKeyFor(jwtSecretString.getBytes());
     }
 
     private Claims extractClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(getSecretKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+    }
 
-    return Jwts.parser()
-            .verifyWith(getSecretKey())
-            .build()
-            .parseSignedClaims(token)
-            .getPayload();
-}       
+    // ==================== ACCESS TOKEN ====================
 
-    // Generate JWT Token
-    public String generateToken(String email, String role) {
-
+    public String generateAccessToken(String email, List<String> roles) {
         return Jwts.builder()
                 .subject(email)
-                .claim("role", role)
+                .claim("roles", roles)
+                .claim("type", "ACCESS")
                 .issuedAt(new Date())
-                .expiration(
-                        new Date(System.currentTimeMillis() + 1000 * 60 * 60)
-                ) // 1 hour
+                .expiration(new Date(System.currentTimeMillis() + ACCESS_TOKEN_EXPIRY))
                 .signWith(getSecretKey())
                 .compact();
     }
 
-    // Extract Email from Token
     public String extractEmail(String token) {
-
-    return extractClaims(token)
-            .getSubject();
+        return extractClaims(token).getSubject();
     }
-    
 
-    // Extract Role from Token
-    public String extractRole(String token) {
+    @SuppressWarnings("unchecked")
+    public List<String> extractRoles(String token) {
+        return extractClaims(token).get("roles", List.class);
+    }
 
-    return extractClaims(token).get("role", String.class);
-}
-
-    // Validate Token
-    public boolean validateToken(String token) {
-
+    public boolean validateAccessToken(String token) {
         try {
-            Jwts.parser()
-                    .verifyWith(getSecretKey())
-                    .build()
-                    .parseSignedClaims(token);
-
-            return true;
-
+            Claims claims = extractClaims(token);
+            String type = claims.get("type", String.class);
+            return "ACCESS".equals(type);
         } catch (Exception e) {
+            return false;
+        }
+    }
 
+    // ==================== REFRESH TOKEN ====================
+
+    public String generateRefreshToken(String email) {
+        return Jwts.builder()
+                .subject(email)
+                .claim("type", "REFRESH")
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + REFRESH_TOKEN_EXPIRY))
+                .signWith(getSecretKey())
+                .compact();
+    }
+
+    public String extractEmailFromRefreshToken(String token) {
+        return extractClaims(token).getSubject();
+    }
+
+    public boolean validateRefreshToken(String token) {
+        try {
+            Claims claims = extractClaims(token);
+            String type = claims.get("type", String.class);
+            return "REFRESH".equals(type);
+        } catch (Exception e) {
             return false;
         }
     }

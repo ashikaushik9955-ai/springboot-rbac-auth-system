@@ -3,7 +3,10 @@ package com.example.demo.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
+
+import java.util.List;
 
 public class RegisterRequestDTO {
     
@@ -20,8 +23,9 @@ public class RegisterRequestDTO {
     private String password;
 
 
-    @NotBlank(message = "Role selection is required")
-    private String selectedRole;
+    @NotEmpty(message = "At least one role must be selected")
+    private List<String> selectedRoles;
+
 
     // Getter for Name
     public String getName() {
@@ -53,11 +57,11 @@ public class RegisterRequestDTO {
         this.password = password;
     }
 
-    public String getSelectedRole() {
-    return selectedRole;
+    public List<String> getSelectedRoles() {
+        return selectedRoles;
     }
 
-    public void setSelectedRole(String selectedRole) {
-        this.selectedRole = selectedRole;
+    public void setSelectedRoles(List<String> selectedRoles) {
+        this.selectedRoles = selectedRoles;
     }
 }

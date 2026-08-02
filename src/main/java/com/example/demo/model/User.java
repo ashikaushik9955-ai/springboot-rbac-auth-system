@@ -25,6 +25,9 @@ public class User {
     @Column(nullable = false)
     private boolean verified = false;
 
+    @Column(name = "refresh_token", length = 512)
+    private String refreshToken;
+
     // Many-to-Many with Role
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
@@ -79,6 +82,14 @@ public class User {
 
     public void setPassword(String password) {
         this.password = password;
+    }
+
+    public String getRefreshToken() {
+        return refreshToken;
+    }
+
+    public void setRefreshToken(String refreshToken) {
+        this.refreshToken = refreshToken;
     }
 
     public Set<Role> getRoles() {

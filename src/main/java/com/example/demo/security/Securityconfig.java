@@ -33,7 +33,9 @@ public class Securityconfig {
         .requestMatchers(
                 "/auth/register",
                 "/auth/login",
+                "/auth/refresh-token",
                 "/auth/test",
+                "/error",
                 // Swagger
                "/swagger-ui/**",
                "/v3/api-docs/**"

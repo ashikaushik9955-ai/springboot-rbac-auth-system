@@ -2,7 +2,7 @@ package com.example.demo.service;
 
 import com.example.demo.dto.RegisterRequestDTO;
 import com.example.demo.dto.LoginRequestDTO;
-
+import com.example.demo.dto.AuthResponseDTO;
 import com.example.demo.repository.RoleRepository;
 import com.example.demo.model.Role;
 import com.example.demo.model.User;
@@ -10,156 +10,174 @@ import com.example.demo.repository.UserRepository;
 import com.example.demo.security.JwtUtil;
 
 import org.springframework.beans.factory.annotation.Autowired;
-
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import java.util.HashMap;
+import java.util.Map;
 
 @Service
 public class UserService {
 
     @Autowired
     private UserRepository userRepository;
-
     @Autowired
     private PasswordEncoder passwordEncoder;
-
     @Autowired
     private RoleRepository roleRepository;
-
     @Autowired
     private JwtUtil jwtUtil;
 
+    // Roles that are allowed to be self-selected during registration
+    private static final Set<String> ALLOWED_SELF_REGISTER_ROLES = Set.of("STUDENT", "TEACHER");
 
     public void registerUser(RegisterRequestDTO request) {
 
         // Check if email already exists
         if (userRepository.findByEmail(request.getEmail()).isPresent()) {
-
             throw new RuntimeException("Email already exists!");
         }
 
         // Create User Entity Object
         User user = new User();
-
-        // Set data from DTO → Entity
         user.setName(request.getName());
         user.setEmail(request.getEmail());
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
 
-        // Hash Password
-        user.setPassword(
-                passwordEncoder.encode(
-                        request.getPassword()
-                )
-            );
+        Set<Role> rolesToAssign = new HashSet<>();
+        boolean includesTeacher = false;
 
+        for (String requestedRole : request.getSelectedRoles()) {
 
+            String normalizedRole = requestedRole.trim().toUpperCase();
 
-        // Role Logic
-    String selectedRole = request.getSelectedRole();
+            // Reject anything that isn't STUDENT or TEACHER (blocks ADMIN self-assignment)
+            if (!ALLOWED_SELF_REGISTER_ROLES.contains(normalizedRole)) {
+                throw new RuntimeException("Invalid role selected: " + requestedRole);
+            }
 
-    if (selectedRole.equalsIgnoreCase("STUDENT")) {
+            if (normalizedRole.equals("TEACHER")) {
+                includesTeacher = true;
+            }
 
-        Role studentRole = roleRepository
-                .findByName("ROLE_STUDENT")
-                .orElseThrow(() ->
-                        new RuntimeException("Student role not found"));
+            Role role = roleRepository
+                    .findByName("ROLE_" + normalizedRole)
+                    .orElseThrow(() ->
+                            new RuntimeException(normalizedRole + " role not found"));
 
-        user.getRoles().add(studentRole);
+            rolesToAssign.add(role);
+        }
 
-        // Student verified by default
-        user.setVerified(true);
+        user.setRoles(rolesToAssign);
 
-    } else if (selectedRole.equalsIgnoreCase("TEACHER")) {
+        // "verified" now means "teacher role is approved".
+        // Pure STUDENT-only registration doesn't need any approval, so mark true immediately.
+        // Any registration that includes TEACHER (alone or combined with STUDENT) starts unverified.
+        user.setVerified(!includesTeacher);
 
-        Role teacherRole = roleRepository
-                .findByName("ROLE_TEACHER")
-                .orElseThrow(() ->
-                        new RuntimeException("Teacher role not found"));
-
-        user.getRoles().add(teacherRole);
-
-        // Teacher needs approval
-        user.setVerified(false);
-
-    } else {
-        throw new RuntimeException("Invalid role selected");
-    }    
-
-        // Save into Database
         userRepository.save(user);
     }
 
+    public AuthResponseDTO loginUser(LoginRequestDTO request) {
 
-  public String loginUser(LoginRequestDTO request) {
+        User user = userRepository.findByEmail(request.getEmail())
+                .orElseThrow(() -> new RuntimeException("User not found"));
 
-    User user = userRepository.findByEmail(request.getEmail())
-            .orElseThrow(() ->
-                    new RuntimeException("User not found"));
+        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+            throw new RuntimeException("Wrong password");
+        }
 
-    if (!passwordEncoder.matches(
-            request.getPassword(),
-            user.getPassword()
-    )) {
+        // Login is NEVER blocked here, regardless of teacher verification status.
+        // Instead, the TEACHER authority is conditionally included in the token below.
+        List<String> roleNames = buildTokenRoles(user);
 
-        throw new RuntimeException("Wrong password");
+        String accessToken = jwtUtil.generateAccessToken(user.getEmail(), roleNames);
+        String refreshToken = jwtUtil.generateRefreshToken(user.getEmail());
+
+        // Store refresh token in DB (allow-list approach for revocation)
+        user.setRefreshToken(refreshToken);
+        userRepository.save(user);
+
+        return new AuthResponseDTO(accessToken, refreshToken);
+    }
+
+    public AuthResponseDTO refreshAccessToken(String incomingRefreshToken) {
+
+        if (!jwtUtil.validateRefreshToken(incomingRefreshToken)) {
+            throw new RuntimeException("Invalid or expired refresh token");
+        }
+
+        String email = jwtUtil.extractEmailFromRefreshToken(incomingRefreshToken);
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
+        // Confirm this refresh token matches what's stored (hasn't been revoked/replaced)
+        if (user.getRefreshToken() == null
+                || !user.getRefreshToken().equals(incomingRefreshToken)) {
+            throw new RuntimeException("Refresh token has been revoked");
+        }
+
+        // Recomputing roles here means: if admin approved teacher status since the
+        // last token was issued, this refreshed access token will now correctly include it.
+        List<String> roleNames = buildTokenRoles(user);
+
+        String newAccessToken = jwtUtil.generateAccessToken(user.getEmail(), roleNames);
+
+        return new AuthResponseDTO(newAccessToken, incomingRefreshToken);
+    }
+
+    /**
+     * Builds the list of role names that should go into a JWT for this user.
+     * STUDENT (and any other non-TEACHER role) is always included if assigned.
+     * TEACHER is only included if the user's teacher status has been verified by an admin.
+     */
+    private List<String> buildTokenRoles(User user) {
+        return user.getRoles().stream()
+                .filter(role -> {
+                    if (role.getName().equals("ROLE_TEACHER")) {
+                        return user.isVerified();
+                    }
+                    return true;
+                })
+                .map(Role::getName)
+                .collect(Collectors.toList());
+    }
+
+    public String approveTeacher(Long id) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
+        boolean isTeacher = user.getRoles().stream()
+                .anyMatch(role -> role.getName().equals("ROLE_TEACHER"));
+
+        if (!isTeacher) {
+            throw new RuntimeException("This user is not a teacher");
+        }
+
+        user.setVerified(true);
+        userRepository.save(user);
+        return "Teacher Approved Successfully 😎";
     }
 
 
-    // Teacher verification check
-if (user.getRoles().stream()
-        .anyMatch(role ->
-                role.getName().equals("ROLE_TEACHER"))
-        && !user.isVerified()) {
-
-    return "Teacher account pending approval";
+    public List<Map<String, Object>> getAllUsersBasicInfo() {
+    return userRepository.findAll().stream()
+            .map(u -> {
+                Map<String, Object> map = new HashMap<>();
+                map.put("id", u.getId());
+                map.put("email", u.getEmail());
+                map.put("verified", u.isVerified());
+                map.put("roles", u.getRoles().stream()
+                        .map(Role::getName)
+                        .collect(Collectors.toList()));
+                return map;
+            })
+            .collect(Collectors.toList());
 }
-
-    
-    //ROLE EXTRACTION - TODO: Future enhancement - Generate JWT with all user roles instead of first role only.
-    
-    String role = user.getRoles()
-        .stream()
-        .findFirst()
-        .get()
-        .getName();
-
-        String token = jwtUtil.generateToken(
-        user.getEmail(),
-        role
-);
-
-return token;
 }
-
-
-
-
-
-
-public String approveTeacher(Long id) {
-
-    User user = userRepository.findById(id)
-            .orElseThrow(() ->
-                    new RuntimeException("User not found"));
-
-    boolean isTeacher = user.getRoles()
-            .stream()
-            .anyMatch(role ->
-                    role.getName().equals("ROLE_TEACHER"));
-
-    if (!isTeacher) {
-        throw new RuntimeException(
-                "This user is not a teacher"
-        );
-    }
-
-    user.setVerified(true);
-
-    userRepository.save(user);
-
-    return "Teacher Approved Successfully 😎"; 
-}
-    
-}
-
-
