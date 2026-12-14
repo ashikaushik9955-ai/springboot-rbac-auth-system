@@ -106,6 +106,7 @@ public class UserService {
         return new AuthResponseDTO(accessToken, refreshToken);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public AuthResponseDTO refreshAccessToken(String incomingRefreshToken) {
 
         if (!jwtUtil.validateRefreshToken(incomingRefreshToken)) {
@@ -117,19 +118,27 @@ public class UserService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
-        // Confirm this refresh token matches what's stored (hasn't been revoked/replaced)
-        if (user.getRefreshToken() == null
-                || !user.getRefreshToken().equals(incomingRefreshToken)) {
-            throw new RuntimeException("Refresh token has been revoked");
-        }
-
-        // Recomputing roles here means: if admin approved teacher status since the
-        // last token was issued, this refreshed access token will now correctly include it.
+        // Recompute roles so recently approved teacher permissions are reflected.
+        // Roles are fetched eagerly by the User entity before the bulk update clears
+        // the persistence context.
         List<String> roleNames = buildTokenRoles(user);
 
         String newAccessToken = jwtUtil.generateAccessToken(user.getEmail(), roleNames);
+        String newRefreshToken = jwtUtil.generateRefreshToken(user.getEmail());
 
-        return new AuthResponseDTO(newAccessToken, incomingRefreshToken);
+        // Compare-and-set: replace RT-1 only if it is still the current DB token.
+        // A concurrent request using RT-1 will update zero rows after the first wins.
+        int updatedRows = userRepository.rotateRefreshToken(
+                user.getId(),
+                incomingRefreshToken,
+                newRefreshToken
+        );
+
+        if (updatedRows != 1) {
+            throw new RuntimeException("Refresh token has been revoked or already used");
+        }
+
+        return new AuthResponseDTO(newAccessToken, newRefreshToken);
     }
 
     /**
