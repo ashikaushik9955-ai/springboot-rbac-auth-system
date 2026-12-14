@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 @Component
 public class JwtUtil {
@@ -35,6 +36,7 @@ public class JwtUtil {
 
     public String generateAccessToken(String email, List<String> roles) {
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(email)
                 .claim("roles", roles)
                 .claim("type", "ACCESS")
@@ -67,6 +69,7 @@ public class JwtUtil {
 
     public String generateRefreshToken(String email) {
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(email)
                 .claim("type", "REFRESH")
                 .issuedAt(new Date())
